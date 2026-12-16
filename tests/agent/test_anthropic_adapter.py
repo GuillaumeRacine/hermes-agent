@@ -34,6 +34,16 @@ from agent.transports import get_transport
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _isolate_claude_login(request, monkeypatch):
+    """Never read (or refresh) the developer's real Keychain login in this file."""
+    monkeypatch.delenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", raising=False)
+    if "keychain" not in request.node.nodeid.lower():
+        monkeypatch.setattr(
+            "agent.anthropic_adapter._read_claude_code_credentials_from_keychain", lambda: None
+        )
+
+
 class TestIsOAuthToken:
     def test_setup_token(self):
         assert _is_oauth_token("sk-ant-oat01-abcdef1234567890") is True
@@ -457,6 +467,7 @@ class TestResolveAnthropicToken:
         assert captured == {"clear_expired": False, "refresh": False}
 
     def test_prefers_refreshable_claude_code_credentials_over_static_anthropic_token(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "1")
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         monkeypatch.setenv("ANTHROPIC_TOKEN", "sk-ant-oat01-static-token")
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -490,6 +501,7 @@ class TestRefreshOauthToken:
         assert _refresh_oauth_token(creds) is None
 
     def test_successful_refresh(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "1")
         monkeypatch.setattr("agent.anthropic_adapter.Path.home", lambda: tmp_path)
 
         creds = {
@@ -576,6 +588,7 @@ class TestWriteClaudeCodeCredentials:
 
 class TestResolveWithRefresh:
     def test_auto_refresh_on_expired_creds(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "1")
         """When cred file has expired token + refresh token, auto-refresh is attempted."""
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
@@ -600,6 +613,7 @@ class TestResolveWithRefresh:
         assert result == "refreshed-token"
 
     def test_static_env_oauth_token_does_not_block_refreshable_claude_creds(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "1")
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         monkeypatch.setenv("ANTHROPIC_TOKEN", "sk-ant-oat01-expired-env-token")
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -2291,3 +2305,50 @@ class TestConvertToolsToAnthropicDedup:
 
     def test_none_tools_returns_empty(self):
         assert convert_tools_to_anthropic(None) == []
+
+
+class TestClaudeLoginIsReadOnly:
+    """Hermes must not spend the single-use refresh token of the interactive login."""
+
+    EXPIRED = {"accessToken": "sk-ant-oat01-old", "refreshToken": "rt", "expiresAt": 1}
+
+    def test_expired_login_uses_setup_token_without_refresh(self, monkeypatch, tmp_path):
+        monkeypatch.setattr("agent.anthropic_adapter.Path.home", lambda: tmp_path)
+        monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-setup")
+        monkeypatch.setattr("agent.anthropic_adapter.read_claude_code_credentials", lambda: dict(self.EXPIRED))
+        with patch("agent.anthropic_adapter.refresh_anthropic_oauth_pure") as refresh:
+            assert resolve_anthropic_token() == "sk-ant-oat01-setup"
+        refresh.assert_not_called()
+        assert not (tmp_path / ".claude" / ".credentials.json").exists()
+
+    @pytest.mark.parametrize("force", [False, True])
+    def test_pool_does_not_refresh_login(self, monkeypatch, force):
+        from agent.credential_pool import AUTH_TYPE_OAUTH, CredentialPool, PooledCredential
+
+        entry = PooledCredential(
+            provider="anthropic", id="cc", label="cc", auth_type=AUTH_TYPE_OAUTH, priority=0,
+            source="claude_code", access_token="sk-ant-oat01-old", refresh_token="rt", expires_at_ms=1,
+        )
+        pool = CredentialPool("anthropic", [entry])
+        monkeypatch.setattr(pool, "_persist", lambda *a, **k: None)
+        monkeypatch.setattr("agent.anthropic_adapter.read_claude_code_credentials", lambda: dict(self.EXPIRED))
+        with patch("agent.anthropic_adapter.refresh_anthropic_oauth_pure") as refresh:
+            assert pool._refresh_entry(entry, force=force) is None
+        refresh.assert_not_called()
+
+    def test_pool_adopts_pair_rotated_by_claude_code(self, monkeypatch):
+        from agent.credential_pool import AUTH_TYPE_OAUTH, CredentialPool, PooledCredential
+
+        entry = PooledCredential(
+            provider="anthropic", id="cc", label="cc", auth_type=AUTH_TYPE_OAUTH, priority=0,
+            source="claude_code", access_token="sk-ant-oat01-old", refresh_token="rt", expires_at_ms=1,
+        )
+        pool = CredentialPool("anthropic", [entry])
+        monkeypatch.setattr(pool, "_persist", lambda *a, **k: None)
+        fresh = {"accessToken": "sk-ant-oat01-new", "refreshToken": "rt2", "expiresAt": 9_999_999_999_999}
+        monkeypatch.setattr("agent.anthropic_adapter.read_claude_code_credentials", lambda: fresh)
+        with patch("agent.anthropic_adapter.refresh_anthropic_oauth_pure") as refresh:
+            assert pool._refresh_entry(entry, force=False).access_token == "sk-ant-oat01-new"
+        refresh.assert_not_called()

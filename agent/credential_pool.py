@@ -948,6 +948,19 @@ class CredentialPool:
                 self._mark_exhausted(entry, None)
             return None
 
+        if self.provider == "anthropic" and entry.source == "claude_code":
+            from agent.anthropic_adapter import claude_code_login_refresh_allowed
+
+            if not claude_code_login_refresh_allowed():
+                # Never spend the user's single-use refresh token. Adopt a newer
+                # pair if Claude Code rotated it; otherwise skip this entry.
+                synced = self._sync_anthropic_entry_from_credentials_file(entry)
+                if synced is not entry and not self._entry_needs_refresh(synced):
+                    return synced
+                if force:
+                    self._mark_exhausted(synced, None)
+                return None
+
         try:
             if self.provider == "anthropic":
                 from agent.anthropic_adapter import refresh_anthropic_oauth_pure

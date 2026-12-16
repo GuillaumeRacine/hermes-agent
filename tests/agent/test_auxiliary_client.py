@@ -2974,6 +2974,7 @@ class TestAuxiliaryAuthRefreshRetry:
         mock_refresh.assert_called_once_with("openai-codex")
 
     def test_refresh_provider_credentials_force_refreshes_anthropic_oauth_and_evicts_cache(self, monkeypatch):
+        monkeypatch.setenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "1")
         stale_client = MagicMock()
         cache_key = ("anthropic", False, None, None, None)
 

@@ -1033,8 +1033,23 @@ def refresh_anthropic_oauth_pure(refresh_token: str, *, use_json: bool = False) 
     raise ValueError("Anthropic token refresh failed")
 
 
+def claude_code_login_refresh_allowed() -> bool:
+    """Return True only if Hermes may refresh the user's interactive Claude Code login.
+
+    Refresh tokens are single-use. Claude Code keeps its login in the macOS
+    Keychain, but a refresh made here is saved only to ~/.claude/.credentials.json.
+    The Keychain then holds a spent refresh token and the user is signed out.
+    So the login is read-only by default; set HERMES_REFRESH_CLAUDE_CODE_LOGIN=1
+    to opt in. Headless use should rely on CLAUDE_CODE_OAUTH_TOKEN.
+    """
+    return os.getenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _refresh_oauth_token(creds: Dict[str, Any]) -> Optional[str]:
-    """Attempt to refresh an expired Claude Code OAuth token."""
+    """Attempt to refresh an expired Claude Code OAuth token (opt-in only)."""
+    if not claude_code_login_refresh_allowed():
+        logger.debug("Claude Code login is read-only for Hermes; not refreshing it")
+        return None
     refresh_token = creds.get("refreshToken", "")
     if not refresh_token:
         logger.debug("No refresh token available — cannot refresh")

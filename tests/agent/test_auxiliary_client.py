@@ -3004,6 +3004,20 @@ class TestAuxiliaryAuthRefreshRetry:
         mock_write.assert_called_once_with("fresh-token", "refresh-token-2", 9999999999999)
         stale_client.close.assert_called_once()
 
+    def test_rejected_claude_login_is_not_reported_as_refreshed(self, monkeypatch):
+        monkeypatch.delenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", raising=False)
+        for name in ("ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+            monkeypatch.setenv(name, "")
+        login = {"accessToken": "rejected", "refreshToken": "rt", "expiresAt": 9999999999999}
+        with (
+            patch("agent.anthropic_adapter.read_claude_code_credentials", return_value=login),
+            patch("agent.anthropic_adapter.refresh_anthropic_oauth_pure") as refresh,
+        ):
+            from agent.auxiliary_client import _refresh_provider_credentials
+
+            assert _refresh_provider_credentials("anthropic") is False
+        refresh.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_async_call_llm_refreshes_anthropic_on_401_for_non_vision(self):
         stale_client = MagicMock()

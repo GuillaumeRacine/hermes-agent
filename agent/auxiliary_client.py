@@ -3124,6 +3124,9 @@ def _refresh_provider_credentials(provider: str) -> bool:
             token = _refresh_oauth_token(creds) if isinstance(creds, dict) and creds.get("refreshToken") else None
             if not str(token or "").strip():
                 token = resolve_anthropic_token()
+                # The same rejected login is not a refresh; let pool recovery run.
+                if isinstance(creds, dict) and token == creds.get("accessToken"):
+                    return False
             if not str(token or "").strip():
                 return False
             _evict_cached_clients(normalized)

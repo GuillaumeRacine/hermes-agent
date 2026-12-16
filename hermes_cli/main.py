@@ -4057,6 +4057,7 @@ def _run_anthropic_oauth_flow(save_env_value):
     from agent.anthropic_adapter import (
         run_oauth_setup_token,
         read_claude_code_credentials,
+        claude_code_login_refresh_allowed,
         is_claude_code_token_valid,
     )
     from hermes_cli.config import (
@@ -4065,6 +4066,10 @@ def _run_anthropic_oauth_flow(save_env_value):
     )
 
     def _activate_claude_code_credentials_if_available() -> bool:
+        # Linking drops the saved setup-token. Without refresh the linked login
+        # would stop working at its next expiry, so keep the setup-token.
+        if not claude_code_login_refresh_allowed():
+            return False
         try:
             creds = read_claude_code_credentials()
         except Exception:

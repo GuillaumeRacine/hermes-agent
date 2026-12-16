@@ -1674,6 +1674,14 @@ def _upsert_entry(entries: List[PooledCredential], provider: str, source: str, p
         elif key in _EXTRA_KEYS:
             if existing.extra.get(key) != value:
                 extra_updates[key] = value
+    if source == "claude_code" and {"access_token", "refresh_token"} & field_updates.keys():
+        # Claude Code rotated its login: a failure of the old pair says nothing
+        # about the new one.
+        for name in (
+            "last_status", "last_status_at", "last_error_code",
+            "last_error_reason", "last_error_message", "last_error_reset_at",
+        ):
+            field_updates[name] = None
     if field_updates or extra_updates:
         if extra_updates:
             field_updates["extra"] = {**existing.extra, **extra_updates}

@@ -1042,7 +1042,7 @@ def claude_code_login_refresh_allowed() -> bool:
     So the login is read-only by default; set HERMES_REFRESH_CLAUDE_CODE_LOGIN=1
     to opt in. Headless use should rely on CLAUDE_CODE_OAUTH_TOKEN.
     """
-    return os.getenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"}
+    return os.getenv("HERMES_REFRESH_CLAUDE_CODE_LOGIN", "").strip() == "1"
 
 
 def _refresh_oauth_token(creds: Dict[str, Any]) -> Optional[str]:
@@ -1201,6 +1201,12 @@ def _resolve_anthropic_pool_token() -> Optional[str]:
 
     for entry in entries:
         if getattr(entry, "auth_type", None) != AUTH_TYPE_OAUTH:
+            continue
+        # An expired interactive login is not refreshed by Hermes, so returning
+        # it here would hide a working fallback credential.
+        if getattr(entry, "source", None) == "claude_code" and not is_claude_code_token_valid(
+            {"accessToken": entry.access_token, "expiresAt": entry.expires_at_ms}
+        ):
             continue
         # access_token is a declared field but a persisted entry can carry an
         # explicit null (or a partially-written OAuth entry), so coerce before

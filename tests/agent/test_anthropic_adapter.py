@@ -2352,3 +2352,32 @@ class TestClaudeLoginIsReadOnly:
         with patch("agent.anthropic_adapter.refresh_anthropic_oauth_pure") as refresh:
             assert pool._refresh_entry(entry, force=False).access_token == "sk-ant-oat01-new"
         refresh.assert_not_called()
+
+    def test_expired_pool_login_does_not_hide_api_key(self, monkeypatch):
+        from agent import credential_pool as cp
+
+        for name in ("ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "fallback-key")
+        entry = cp.PooledCredential(
+            provider="anthropic", id="cc", label="cc", auth_type=cp.AUTH_TYPE_OAUTH, priority=0,
+            source="claude_code", access_token="sk-ant-oat01-old", refresh_token="rt", expires_at_ms=1,
+        )
+        pool = cp.CredentialPool("anthropic", [entry])
+        monkeypatch.setattr(pool, "_persist", lambda *a, **k: None)
+        monkeypatch.setattr(cp, "load_pool", lambda name: pool)
+        monkeypatch.setattr("agent.anthropic_adapter.read_claude_code_credentials", lambda: dict(self.EXPIRED))
+        assert resolve_anthropic_token() == "fallback-key"
+
+    def test_rotated_login_clears_exhausted_status(self):
+        from agent import credential_pool as cp
+
+        entries = [cp.PooledCredential(
+            provider="anthropic", id="cc", label="cc", auth_type=cp.AUTH_TYPE_OAUTH, priority=0,
+            source="claude_code", access_token="sk-ant-oat01-old", refresh_token="rt", expires_at_ms=1,
+            last_status=cp.STATUS_EXHAUSTED, last_status_at=time.time(), last_error_code=401,
+        )]
+        cp._upsert_entry(entries, "anthropic", "claude_code", {
+            "access_token": "sk-ant-oat01-new", "refresh_token": "rt2", "expires_at_ms": 9_999_999_999_999,
+        })
+        assert entries[0].last_status is None and entries[0].last_error_code is None

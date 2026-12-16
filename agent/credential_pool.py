@@ -948,6 +948,19 @@ class CredentialPool:
                 self._mark_exhausted(entry, None)
             return None
 
+        if self.provider == "anthropic" and entry.source == "claude_code":
+            from agent.anthropic_adapter import claude_code_login_refresh_allowed
+
+            if not claude_code_login_refresh_allowed():
+                # Never spend the user's single-use refresh token. Adopt a newer
+                # pair if Claude Code rotated it; otherwise skip this entry.
+                synced = self._sync_anthropic_entry_from_credentials_file(entry)
+                if synced is not entry and not self._entry_needs_refresh(synced):
+                    return synced
+                if force:
+                    self._mark_exhausted(synced, None)
+                return None
+
         try:
             if self.provider == "anthropic":
                 from agent.anthropic_adapter import refresh_anthropic_oauth_pure
@@ -1661,6 +1674,14 @@ def _upsert_entry(entries: List[PooledCredential], provider: str, source: str, p
         elif key in _EXTRA_KEYS:
             if existing.extra.get(key) != value:
                 extra_updates[key] = value
+    if source == "claude_code" and {"access_token", "refresh_token"} & field_updates.keys():
+        # Claude Code rotated its login: a failure of the old pair says nothing
+        # about the new one.
+        for name in (
+            "last_status", "last_status_at", "last_error_code",
+            "last_error_reason", "last_error_message", "last_error_reset_at",
+        ):
+            field_updates[name] = None
     if field_updates or extra_updates:
         if extra_updates:
             field_updates["extra"] = {**existing.extra, **extra_updates}

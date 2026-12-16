@@ -4057,6 +4057,7 @@ def _run_anthropic_oauth_flow(save_env_value):
     from agent.anthropic_adapter import (
         run_oauth_setup_token,
         read_claude_code_credentials,
+        claude_code_login_refresh_allowed,
         is_claude_code_token_valid,
     )
     from hermes_cli.config import (
@@ -4070,7 +4071,9 @@ def _run_anthropic_oauth_flow(save_env_value):
         except Exception:
             creds = None
         if creds and (
-            is_claude_code_token_valid(creds) or bool(creds.get("refreshToken"))
+            is_claude_code_token_valid(creds)
+            # An expired login is usable only if Hermes may refresh it.
+            or (bool(creds.get("refreshToken")) and claude_code_login_refresh_allowed())
         ):
             use_anthropic_claude_code_credentials(save_fn=save_env_value)
             print("  ✓ Claude Code credentials linked.")

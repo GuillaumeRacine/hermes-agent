@@ -4066,16 +4066,14 @@ def _run_anthropic_oauth_flow(save_env_value):
     )
 
     def _activate_claude_code_credentials_if_available() -> bool:
-        # Linking drops the saved setup-token. Without refresh the linked login
-        # would stop working at its next expiry, so keep the setup-token.
-        if not claude_code_login_refresh_allowed():
-            return False
         try:
             creds = read_claude_code_credentials()
         except Exception:
             creds = None
         if creds and (
-            is_claude_code_token_valid(creds) or bool(creds.get("refreshToken"))
+            is_claude_code_token_valid(creds)
+            # An expired login is usable only if Hermes may refresh it.
+            or (bool(creds.get("refreshToken")) and claude_code_login_refresh_allowed())
         ):
             use_anthropic_claude_code_credentials(save_fn=save_env_value)
             print("  ✓ Claude Code credentials linked.")
